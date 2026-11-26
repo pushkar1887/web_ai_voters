@@ -1,0 +1,97 @@
+# Configuration for the whole pipeline. One file drives every stage.
+project: ai-voters
+seed: 13
+prompt_version: v1
+
+nim:
+  base_url: https://integrate.api.nvidia.com/v1
+  keys_file: nvidia_keys.txt   # outside git; keys are matched by pattern and never printed. NIM_KEYS env overrides.
+  rpm_per_key: 35              # NIM_RPM env overrides
+  timeout_s: 180
+  concurrency: 256
+
+decoding:
+  greedy: {temperature: 0.0, top_p: 1.0}
+  sample: {temperature: 0.7, top_p: 0.95}
+  max_tokens: 160
+
+# Model codes used everywhere (cache files, tables). Roster frozen at G1 (2026-10-06) from what NIM
+# actually serves: all six original model strings return 410 Gone. M5 is retired.
+# M7 added after G1 (2026-10-08): Nemotron-3-Ultra-550B, thinking off, 512-token cap as probed.
+# `extra` is sent with every request and is part of the cache key.
+models:
+  M1:  {id: meta/llama-3.2-11b-vision-instruct, backend: nim}
+  M2:  {id: nvidia/nemotron-3-super-120b-a12b, backend: nim, extra: {chat_template_kwargs: {enable_thinking: false}}}
+  M3:  {id: nvidia/nemotron-3.5-lightning-30b-a3b, backend: nim, extra: {chat_template_kwargs: {enable_thinking: false}}}
+  M4:  {id: nvidia/nemotron-3-super-120b-a12b, backend: nim, extra: {chat_template_kwargs: {enable_thinking: true}}, max_tokens: 4096}
+  M6:  {id: openai/gpt-oss-20b, backend: nim, extra: {reasoning_effort: low}, max_tokens: 1024}
+  M6H: {id: openai/gpt-oss-20b, backend: nim, extra: {reasoning_effort: medium}, max_tokens: 2048}  # high: 8k+ tokens, half truncated
+  L1:  {id: hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4, backend: vllm}
+  L2:  {id: Qwen/Qwen3-8B-AWQ, backend: vllm, extra: {chat_template_kwargs: {enable_thinking: false}}}
+  L2T: {id: Qwen/Qwen3-8B-AWQ, backend: vllm, extra: {chat_template_kwargs: {enable_thinking: true}}, max_tokens: 2048}
+  M7:  {id: nvidia/nemotron-3-ultra-550b-a55b, backend: nim, extra: {chat_template_kwargs: {enable_thinking: false}}, max_tokens: 512, tries: 1000}
+  # No tight limits: waiting is fine. timeout_s is per request (seconds); tries is the
+  # attempt budget per request (503/504/429/timeouts). Both are adjustable per model.
+  M8:  {id: z-ai/glm-5.3, backend: nim, max_tokens: 8192, timeout_s: 7200, tries: 1000}
+  M9:  {id: deepseek-ai/deepseek-v4.1-flash, backend: nim, max_tokens: 32768, extra: {reasoning_effort: low}, timeout_s: 7200, tries: 1000,
+        legacy: {max_tokens: 4096, s2_max_tokens: 16384}}   # Oct 11: low reasoning, 32k cap for new calls; cached calls keep the earlier settings
+  M10: {id: google/gemma-4-31b-it, backend: nim, max_tokens: 512, timeout_s: 7200, tries: 1000}
+  M11: {id: moonshotai/kimi-k3, backend: nim, extra: {top_p: 0.95}, max_tokens: 8192, timeout_s: 7200, tries: 1000}  # Kimi K3 fixes top_p at 0.95 (any other value is a 400)
+
+vllm:   # Kaggle T4 x2: no bf16, no FlashAttention 2
+  tensor_parallel_size: 2
+  dtype: float16
+  enforce_eager: true
+  disable_custom_all_reduce: true
+  max_model_len: 4096
+  gpu_memory_utilization: 0.85
+  logprobs: 20
+  chunk: 1000            # prompts per batch; each batch is cached before the next (engine deaths lose one chunk)
+
+data:
+  liar2_repo: chengxuphd/liar2
+  liar2_labels: {0: pants-fire, 1: "false", 2: barely-true, 3: half-true, 4: mostly-true, 5: "true"}
+  liar2_counts: {0: 3031, 1: 6605, 2: 3603, 3: 3709, 4: 3429, 5: 2585}
+  reddit_url: https://zissou.infosci.cornell.edu/convokit/datasets/subreddit-corpus/reddit-corpus-small.corpus.zip
+  claims: {n_eval: 1500, n_lora: 1500, min_words: 6, max_words: 60, recent_from: "2022-08-01"}
+  comments:
+    per_group: 300
+    min_words: 15
+    max_words: 120
+    title_words: 30
+    # Subreddit -> Muchnik et al. (2013) topic group.
+    # Group "other" is dropped.
+    groups:
+      politics: [politics, POLITIC, Libertarian, conspiracy]
+      general news: [worldnews, news, offbeat, canada, unitedkingdom, australia, singapore]
+      economics: [Economics, Bitcoin, Frugal]
+      business: [business]
+      IT: [technology, programming, Android, apple, buildapc, techsupport]
+      culture and society: [DebateReligion, Christianity, atheism, MensRights, TwoXChromosomes, AskMen, AskWomen,
+                            relationship_advice, relationships, AmItheAsshole, books, Music, hiphopheads, movies,
+                            MovieDetails, photography]
+      fun: [funny, pics, gifs, videos, AdviceAnimals, aww, WTF, tifu, cringe, cringepics, todayilearned, gaming, Games,
+            leagueoflegends, DotA2, wow, Diablo, starcraft, Guildwars2, Minecraft, pokemon, skyrim, tf2, dayz, magicTCG,
+            soccer, nba, nfl, hockey, baseball, CFB, fantasyfootball, MMA, SquaredCircle, Marvel, asoiaf, anime,
+            Naruto, ShingekiNoKyojin, rupaulsdragrace]
+      other: [AskReddit, IAmA, explainlikeimfive, askscience, science, LifeProTips, Fitness, travel, cars, guns,
+              malefashionadvice, MakeupAddiction, motorcycles, electronic_cigarette, OkCupid, teenagers, NoFap,
+              Drugs, trees, sex, gonewild, pokemontrades, Random_Acts_Of_Amazon]
+  personas:
+    n: 60
+    age_bands: [[18, 24], [25, 34], [35, 49], [50, 64], [65, 80]]
+    occupations: [nurse, high-school teacher, software developer, retail store manager, electrician,
+                  accountant, truck driver, pharmacist, graduate student, restaurant cook,
+                  insurance agent, librarian]
+    regions: [the Northeast, the Midwest, the South, the Southwest, the West Coast]
+
+s2:
+  # Urn reasoning runs long: at 4,096 / 2,048 tokens over 10% of M4 / M6H calls hit the cap (p50 1,612 / 995).
+  max_tokens: {M4: 16384, M6H: 16384, L2T: 16384, M8: 16384, M9: 32768, M11: 16384}
+
+s1:
+  samples: 5
+  band: [0.55, 0.90]
+  pool_target: 1000
+  screen: {M4: 2500, M6H: 2500, L2T: 1200, M7: 2500, M8: 2500, M9: 2500, M10: 2500, M11: 2500}   # 300-claim pools for the reasoning variants and M7; L2T thinking is GPU-costly
+  pool_cap: {M4: 300, M6H: 300, L2T: 300, M7: 300, M8: 300, M9: 300, M10: 300, M11: 300}

@@ -1,0 +1,41 @@
+{
+ "claims": {
+  "liar2_rows": 22962,
+  "binary_after_cleaning": 11927,
+  "true": 2539,
+  "eval": {
+   "n": 1500,
+   "true": 750,
+   "recent": 30
+  },
+  "lora": {
+   "n": 1500,
+   "true": 750,
+   "recent": 20
+  },
+  "reserve": {
+   "n": 2078,
+   "true": 1039,
+   "recent": 40
+  },
+  "seed": 13
+ },
+ "comments": {
+  "utterances_kept_after_filters": 147568,
+  "comments": 2100,
+  "per_group": {
+   "IT": 300,
+   "politics": 300,
+   "business": 300,
+   "general news": 300,
+   "fun": 300,
+   "economics": 300,
+   "culture and society": 300
+  },
+  "tiers": {
+   "low": 1075,
+   "high": 1025
+  },
+  "seed": 13
+ }
+}
